@@ -8,6 +8,9 @@ multibranchPipelineJob('orders-api') {
         git {
           id('orders-api')
           remote(LAB_APP_REPO)
+          traits {
+            gitBranchDiscovery()
+          }
         }
       }
     }
@@ -33,6 +36,9 @@ multibranchPipelineJob('lab-serverless') {
         git {
           id('lab-serverless')
           remote(LAB_SERVERLESS_REPO)
+          traits {
+            gitBranchDiscovery()
+          }
         }
       }
     }
