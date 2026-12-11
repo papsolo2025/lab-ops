@@ -35,12 +35,25 @@ setup_kube() {
   aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION" --kubeconfig "$KUBECONFIG" >/dev/null
 }
 
-# Query Prometheus through the Kubernetes API server proxy (no port-forward needed).
-# Usage: prom_query 'up == 0'   -> prints raw JSON
+# Query Prometheus. Uses PROM_URL if set; otherwise opens one kubectl port-forward per run.
+# (The API-server proxy path is blocked by the node security group: backlog 13.)
+PROM_URL="${PROM_URL:-}"
+prom_connect() {
+  [[ -n "$PROM_URL" ]] && return 0
+  local port=19090
+  kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus "$port:9090" >/dev/null 2>&1 &
+  PROM_PF_PID=$!
+  trap 'kill "$PROM_PF_PID" 2>/dev/null || true' EXIT
+  for _ in $(seq 1 20); do
+    if curl -sf "http://127.0.0.1:$port/-/ready" >/dev/null 2>&1; then PROM_URL="http://127.0.0.1:$port"; return 0; fi
+    sleep 0.5
+  done
+  return 1
+}
+# Usage: prom_query 'up == 0'   -> prints raw JSON ('{}' if Prometheus is unreachable)
 prom_query() {
-  local q
-  q=$(jq -rn --arg q "$1" '$q|@uri')
-  kubectl get --raw "/api/v1/namespaces/monitoring/services/monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/query?query=${q}"
+  prom_connect || { echo '{}'; return 0; }
+  curl -sf --max-time 10 "$PROM_URL/api/v1/query" --data-urlencode "query=$1" || echo '{}'
 }
 # First value of an instant query as a number (empty if no data)
 prom_value() { prom_query "$1" | jq -r '.data.result[0].value[1] // empty'; }
