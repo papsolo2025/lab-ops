@@ -42,6 +42,42 @@ if [[ -z "$rps" ]]; then warn "no traffic data for prod orders-api"
 elif awk -v e="${err:-0}" 'BEGIN{exit !(e > 0.01)}'; then warn "error ratio above 1%"
 else ok "error ratio within target"; fi
 
+section "Docker containers on lab servers (via SSM; postmortem 2026-12-10 action 2)"
+region="${AWS_REGION:-us-west-2}"
+fmt='{{.Name}} {{.State.Status}} restarts={{.RestartCount}} started={{.State.StartedAt}}'
+for server in tools jenkins; do
+  id=$(aws ec2 describe-instances --region "$region" \
+        --filters "Name=tag:Name,Values=devops-lab-$server" "Name=instance-state-name,Values=running" \
+        --query 'Reservations[0].Instances[0].InstanceId' --output text)
+  if [[ -z "$id" || "$id" == "None" ]]; then warn "$server: not running, containers not checked"; continue; fi
+  cmd_id=$(aws ssm send-command --region "$region" --instance-ids "$id" \
+        --document-name AWS-RunShellScript --comment "daily-health-check docker status" \
+        --parameters "$(jq -cn --arg f "$fmt" '{commands: ["docker ps -aq | xargs -r docker inspect --format \"" + $f + "\""]}')" \
+        --query Command.CommandId --output text)
+  aws ssm wait command-executed --region "$region" --command-id "$cmd_id" --instance-id "$id" || true
+  result=$(aws ssm get-command-invocation --region "$region" --command-id "$cmd_id" --instance-id "$id" \
+        --query StandardOutputContent --output text)
+  if [[ -z "$result" ]]; then out "$server: no containers"; continue; fi
+  while read -r name state restarts started; do
+    n=${restarts#restarts=}
+    if [[ "$state" != "running" ]]; then warn "$server ${name#/} is $state"
+    elif (( n > 0 )); then warn "$server ${name#/} has restarted $n times (last start ${started#started=})"
+    else ok "$server ${name#/} running, 0 restarts"; fi
+  done <<< "$result"
+done
+
+section "Workloads in the default namespace (should be none)"
+stray=$(kubectl get deploy,statefulset,daemonset,pods -n default --no-headers 2>/dev/null || true)
+if [[ -n "$stray" ]]; then warn "workloads found in default (deployed without -n?)"; out "$stray"
+else ok "default namespace has no workloads"; fi
+
+section "orders-api image per environment"
+images=$(kubectl get deploy -A -l app.kubernetes.io/name=orders-api \
+          -o jsonpath='{range .items[*]}{.metadata.namespace}={.spec.template.spec.containers[0].image}{"\n"}{end}')
+out "$images"
+if (( $(awk -F: 'NF{print $NF}' <<< "$images" | sort -u | wc -l) > 1 )); then warn "orders-api versions differ between environments (normal mid-promotion)"
+else ok "all environments run the same orders-api version"; fi
+
 section "TLS certificates (hosts in CERT_HOSTS, if set)"
 for host in ${CERT_HOSTS:-}; do
   end=$(echo | openssl s_client -connect "$host:443" -servername "$host" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
