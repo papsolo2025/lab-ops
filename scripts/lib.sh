@@ -52,8 +52,9 @@ prom_connect() {
 }
 # Usage: prom_query 'up == 0'   -> prints raw JSON ('{}' if Prometheus is unreachable)
 prom_query() {
-  prom_connect || { echo '{}'; return 0; }
-  curl -sf --max-time 10 "$PROM_URL/api/v1/query" --data-urlencode "query=$1" || echo '{}'
+  local empty='{"status":"error","data":{"result":[]}}'
+  [[ -n "$PROM_URL" ]] || { echo "$empty"; return 0; }
+  curl -sf --max-time 10 "$PROM_URL/api/v1/query" --data-urlencode "query=$1" || echo "$empty"
 }
 # First value of an instant query as a number (empty if no data)
 prom_value() { prom_query "$1" | jq -r '.data.result[0].value[1] // empty'; }

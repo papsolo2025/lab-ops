@@ -20,6 +20,8 @@ restarts=$(kubectl get pods -A -o json | jq -r '.items[]
   | select(.r > 5) | "\(.ns)/\(.pod) restarts=\(.r)"')
 if [[ -z "$restarts" ]]; then ok "no pods restarting repeatedly"; else out "$restarts"; warn "pods restarting"; fi
 
+prom_connect || warn "Prometheus unreachable (port-forward failed): alert and metric checks have no data"
+
 section "Firing alerts"
 alerts=$(prom_query 'ALERTS{alertstate="firing", alertname!~"Watchdog|InfoInhibitor"}' \
   | jq -r '.data.result[].metric | "\(.severity // "-")\t\(.alertname)\t\(.namespace // .name // .instance // "")"' | sort -u)
