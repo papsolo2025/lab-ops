@@ -59,9 +59,6 @@ say "Your public IP: $CIDR"
 
 cd "$TF_DIR" || die "can't find $TF_DIR (set LAB_ROOT)"
 [[ -f personal.auto.tfvars ]] || die "personal.auto.tfvars not found in $TF_DIR"
-if ls personal.auto.tfvars.bak* >/dev/null 2>&1; then
-  die "found personal.auto.tfvars.bak* in $TF_DIR (contains your IP; not git-ignored). Delete it first: rm $TF_DIR/personal.auto.tfvars.bak*"
-fi
 
 current=$(sed -nE 's/^my_ip_cidr *= *"([^"]+)".*/\1/p' personal.auto.tfvars)
 live=$(aws eks describe-cluster --name "$CLUSTER" \
@@ -84,11 +81,7 @@ if [[ "$current" == "$CIDR" && "$live" == "$CIDR" ]]; then
   say "Terraform already uses $CIDR: nothing to change there"
 else
   say "Setting my_ip_cidr = $CIDR"
-  backup_dir="${XDG_STATE_HOME:-$HOME/.local/state}/devops-lab"
-  mkdir -p "$backup_dir" && chmod 700 "$backup_dir"
-  backup="$backup_dir/personal.auto.tfvars.$(date +%Y%m%d-%H%M%S).bak"
-  cp personal.auto.tfvars "$backup" && chmod 600 "$backup"
-  echo "    backup (outside the repo): $backup"
+  cp personal.auto.tfvars personal.auto.tfvars.bak
   if grep -q '^my_ip_cidr' personal.auto.tfvars; then
     sed -i -E "s|^my_ip_cidr *=.*|my_ip_cidr = \"$CIDR\"|" personal.auto.tfvars
   else
@@ -161,5 +154,4 @@ fi
 say "Done. Everything now allows $CIDR"
 echo "    EKS endpoint: $(aws eks describe-cluster --name "$CLUSTER" --query 'cluster.resourcesVpcConfig.publicAccessCidrs' --output text)"
 kubectl get ingress -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,ALLOWED:.metadata.annotations.alb\\.ingress\\.kubernetes\\.io/inbound-cidrs --no-headers | sed 's/^/    /'
-echo "    tfplan and plan.txt are local working files: never commit them."
-echo "    Reminder: Terraform changes go through a PR and are applied from main."
+echo "    tfplan, plan.txt and personal.auto.tfvars.bak are local working files: never commit them."
